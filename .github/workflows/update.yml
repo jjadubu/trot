@@ -1,0 +1,45 @@
+name: 트로트 순위 업데이트
+on:
+  schedule:
+    - cron: '17 21,3,9,15 * * *'   # 한국시간 06:17, 12:17, 18:17, 00:17
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: trot
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 순위와 신곡 새로 받기
+        id: update
+        continue-on-error: true
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: node scripts/update.mjs
+      - name: 저장
+        if: steps.update.outcome == 'success'
+        run: |
+          git config user.name "trot-bot"
+          git config user.email "trot-bot@users.noreply.github.com"
+          git add data.json history.json
+          git diff --cached --quiet || (git commit -m "순위 업데이트" && git push)
+      - name: 앱 파일 모으기
+        run: |
+          mkdir _site
+          cp -r index.html sw.js manifest.webmanifest data.json icons _site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - id: deploy
+        uses: actions/deploy-pages@v4
