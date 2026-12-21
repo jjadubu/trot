@@ -101,22 +101,24 @@ async function main(){
    }
    okSrc++;console.log(`${s.src} ${s.artist||''}: 새 영상 ${n}개`);
   }catch(e){console.log(`${s.src} 건너뜀: ${e.message}`)}
-  // 가수별로 노래 더 찾기: 하루 무료 한도 안에서 가수를 여섯 묶음으로 나눠 6시간마다 한 묶음씩.
+  // 가수별로 노래 더 찾기: 하루 무료 한도 안에서 가수를 열 묶음으로 나눠 6시간마다 한 묶음씩.
   // AI로 만든 가짜 영상을 막기 위해 위의 공식 채널과 유튜브 공식 음원(가수 - Topic)만 받습니다.
   let extra=0;
   const addSong=(id,name,t,date)=>{if(id&&!map.has(id)&&tidy(t)&&!/^(private|deleted) video$/i.test(t)){map.set(id,{id,artist:name,title:tidy(t),kind:'song',src:'공식 음원',views:0,date:date.slice(0,10),dur:0});extra++}};
   const isTopic=(c,name)=>/ - (Topic|주제)$/.test(c)&&c.replace(/ - (Topic|주제)$/,'').replace(/\(.*/,'').trim()===name;
-  for(const name of SINGERS.filter((n,i)=>i%6===Math.floor(now/216e5)%6))try{
-   if(!topics[name])for(const c of (await api('search',{part:'snippet',type:'channel',maxResults:15,q:name+' topic'})).items||[])if(isTopic(c.snippet.channelTitle,name)){topics[name]=c.id.channelId;break}
-   if(topics[name]){
-    // 공식 음원 채널이 있는 가수는 그 채널의 인기곡 50개를 받습니다.
-    const r=await api('search',{part:'snippet',type:'video',channelId:topics[name],order:'viewCount',maxResults:50});
-    for(const i of r.items||[])addSong(i.id.videoId,name,unesc(i.snippet.title),i.snippet.publishedAt);
-    if(r.items?.length)continue;
+  for(const name of SINGERS.filter((n,i)=>i%10===Math.floor(now/216e5)%10))try{
+   let cand=topics[name]?[topics[name]]:(await api('search',{part:'snippet',type:'channel',maxResults:15,q:name+' topic'})).items?.filter(c=>isTopic(c.snippet.channelTitle,name)).map(c=>c.id.channelId).slice(0,2)||[];
+   // 이름만 같은 다른 가수를 막기 위해, 뮤직비디오나 트롯챔피언에서 확인된 노래가 있는 채널만 받습니다.
+   const flat=x=>x.replace(/[^가-힣A-Za-z0-9]/g,'').toLowerCase();
+   const own=new Set([...map.values()].filter(x=>x.artist===name&&x.src!=='공식 음원'&&(x.kind!=='stage'||x.src==='트롯챔피언')).map(x=>flat(x.title)));
+   for(const id of cand){
+    const l=(await api('search',{part:'snippet',type:'video',channelId:id,order:'viewCount',maxResults:50})).items||[];
+    if(!topics[name]&&!l.some(i=>own.has(flat(tidy(unesc(i.snippet.title))))))continue;
+    topics[name]=id;for(const i of l)addSong(i.id.videoId,name,unesc(i.snippet.title),i.snippet.publishedAt);break;
    }
+   if(cand.length)continue;
    const r=await api('search',{part:'snippet',type:'video',videoCategoryId:'10',regionCode:'KR',maxResults:50,q:name+' topic'});
    for(const i of r.items||[]){const id=i.id.videoId,t=unesc(i.snippet.title),c=i.snippet.channelTitle;if(!id||map.has(id))continue;
-    if(isTopic(c,name)){topics[name]=i.snippet.channelId;addSong(id,name,t,i.snippet.publishedAt);continue}
     const src=chan.get(i.snippet.channelId),x=src&&parse(t,src);
     if(x){map.set(id,{id,...x,src:src.src,views:0,date:i.snippet.publishedAt.slice(0,10),dur:0});extra++}}
   }catch(e){console.log(`${name} 검색 건너뜀: ${e.message}`);if(/403|429/.test(e.message))break}
