@@ -43,3 +43,9 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: 실패하면 한 번 더 시도
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 45
+      - uses: actions/deploy-pages@v4
+        if: steps.deploy.outcome == 'failure'
