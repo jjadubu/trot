@@ -29,6 +29,15 @@ const MAX_KEEP=3000;
 const clean=s=>s.replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').replace(/\s+/g,' ').trim();
 const unesc=s=>s.replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const kor=s=>{const m=s.match(/\(([^()]*[가-힣][^()]*)\)/);return clean(m&&!/[가-힣]/.test(s.slice(0,m.index))?m[1]:s.replace(/[(（][^)）]*[)）]/g,''))};
+// 제목 끝에 붙은 방송 이름 등을 떼어냅니다. 노래가 아니면 빈 글자를 돌려줍니다.
+const SAME={'ULSSIGU':'얼씨구','LONDON BOY':'런던보이','Polaroid':'폴라로이드','Miya':'미야'};
+export function tidy(t){
+ if(/IM HERO|instrumental|\binst\b|\bmr\b|반주|\btour\b|콘서트|스페셜 메시지/i.test(t))return'';
+ const m=t.match(/^[^가-힣(]+\(([^()]*[가-힣][^()]*)\)/);if(m&&!/feat|prod/i.test(m[1]))t=m[1];
+ for(let p;p!==t;){p=t;t=t.replace(/[(（][^()（）]*[)）]/g,'')}
+ t=clean(t.replace(/\s*(불타는 금요일|금타는 금요일|미스트롯 ?포유|ㅣ|｜|\|).*$/,'').replace(/[(（].*$|[^\s가-힣]*\)$/,'').replace(/[`’‘]/g,"'"));
+ return SAME[t]||t;
+}
 export function parse(raw,source){
  if(BAD.test(raw))return null;
  const isMV=/M\/?V\b|뮤직비디오|music video/i.test(raw), isNew=/신곡/.test(raw);
@@ -76,7 +85,7 @@ export function rank(songs,snaps,now){
 async function main(){
  const now=Date.now(), read=(f,d)=>{try{return JSON.parse(fs.readFileSync(P(f),'utf8'))}catch{return d}};
  const prev=read('data.json',null), map=new Map((prev?.songs||seed).map(s=>[s.id,s]));
- let snaps=read('history.json',[]);
+ let snaps=read('history.json',[]);const topics=read('topics.json',{});
  if(!process.argv.includes('--seed')){
   if(!KEY)throw Error('YOUTUBE_API_KEY가 없습니다.');
   let okSrc=0;const chan=new Map;
@@ -92,16 +101,25 @@ async function main(){
    }
    okSrc++;console.log(`${s.src} ${s.artist||''}: 새 영상 ${n}개`);
   }catch(e){console.log(`${s.src} 건너뜀: ${e.message}`)}
-  // 가수별로 노래 더 찾기: 하루 무료 한도 안에서 가수를 네 묶음으로 나눠 6시간마다 한 묶음씩.
+  // 가수별로 노래 더 찾기: 하루 무료 한도 안에서 가수를 여섯 묶음으로 나눠 6시간마다 한 묶음씩.
   // AI로 만든 가짜 영상을 막기 위해 위의 공식 채널과 유튜브 공식 음원(가수 - Topic)만 받습니다.
-  let extra=0;
-  for(const name of SINGERS.filter((_,i)=>i%4===Math.floor(now/216e5)%4))try{
+  let extra=0,quota=true;
+  const addSong=(id,name,t,date)=>{if(id&&!map.has(id)&&tidy(t)&&!/^(private|deleted) video$/i.test(t)){map.set(id,{id,artist:name,title:tidy(t),kind:'song',src:'공식 음원',views:0,date:date.slice(0,10),dur:0});extra++}};
+  const isTopic=(c,name)=>/ - (Topic|주제)$/.test(c)&&c.replace(/ - (Topic|주제)$/,'').replace(/\(.*/,'').trim()===name;
+  for(const name of SINGERS.filter((n,i)=>!topics[n]&&i%6===Math.floor(now/216e5)%6))try{
+   for(const c of (await api('search',{part:'snippet',type:'channel',maxResults:15,q:name+' topic'})).items||[])if(isTopic(c.snippet.channelTitle,name)){topics[name]=c.id.channelId;break}
+   if(topics[name])continue;
    const r=await api('search',{part:'snippet',type:'video',videoCategoryId:'10',regionCode:'KR',maxResults:50,q:name+' topic'});
-   for(const i of r.items||[]){const id=i.id.videoId,t=unesc(i.snippet.title),c=i.snippet.channelTitle.replace(/ - (Topic|주제)$/,'');if(!id||map.has(id))continue;
-    const official=c!==i.snippet.channelTitle&&c.replace(/\(.*/,'').trim()===name;
-    const src=chan.get(i.snippet.channelId),x=official?(/\b(inst|mr)\b|반주/i.test(t)?null:{artist:name,title:clean(t),kind:'song'}):src&&parse(t,src);
-    if(x){map.set(id,{id,...x,src:official?'공식 음원':src.src,views:0,date:i.snippet.publishedAt.slice(0,10),dur:0});extra++}}
-  }catch(e){console.log(`${name} 검색 건너뜀: ${e.message}`);if(/403|429/.test(e.message))break}
+   for(const i of r.items||[]){const id=i.id.videoId,t=unesc(i.snippet.title),c=i.snippet.channelTitle;if(!id||map.has(id))continue;
+    if(isTopic(c,name)){topics[name]=i.snippet.channelId;addSong(id,name,t,i.snippet.publishedAt);continue}
+    const src=chan.get(i.snippet.channelId),x=src&&parse(t,src);
+    if(x){map.set(id,{id,...x,src:src.src,views:0,date:i.snippet.publishedAt.slice(0,10),dur:0});extra++}}
+  }catch(e){console.log(`${name} 검색 건너뜀: ${e.message}`);if(/403|429/.test(e.message)){quota=false;break}}
+  // 공식 음원 채널을 찾은 가수는 채널의 노래를 통째로 받습니다.
+  if(quota)for(const[name,id]of Object.entries(topics))try{
+   let tok='';for(let p=0;p<5;p++){const r=await api('playlistItems',{part:'snippet,contentDetails',playlistId:'UU'+id.slice(2),maxResults:50,...(tok&&{pageToken:tok})});
+    for(const i of r.items||[])addSong(i.contentDetails.videoId,name,i.snippet.title,i.contentDetails.videoPublishedAt||i.snippet.publishedAt);if(!(tok=r.nextPageToken))break}
+  }catch(e){console.log(`${name} 공식 음원 건너뜀: ${e.message}`)}
   console.log(`가수별 검색: 새 노래 ${extra}곡`);
   if(!okSrc)throw Error('모든 채널에서 자료를 받지 못했습니다. API 키를 확인하세요.');
   const ids=[...map.keys()], fresh=new Map;
@@ -110,7 +128,8 @@ async function main(){
    for(const v of r.items||[]){
     const dur=secs(v.contentDetails.duration);
     if(!v.status.embeddable||v.status.privacyStatus!=='public'||dur<90||dur>600)continue;
-    fresh.set(v.id,{...map.get(v.id),views:+(v.statistics.viewCount||0),dur,date:v.snippet.publishedAt.slice(0,10)});
+    const title=tidy(map.get(v.id).title);if(!title)continue;
+    fresh.set(v.id,{...map.get(v.id),title,views:+(v.statistics.viewCount||0),dur,date:v.snippet.publishedAt.slice(0,10)});
    }
   }
   if(!fresh.size)throw Error('영상 정보를 받지 못했습니다.');
@@ -126,6 +145,7 @@ async function main(){
  fs.writeFileSync(P('data.json'),JSON.stringify({updated:new Date(now).toISOString(),basis:r.basis,hot:r.hot,news,stages,artists:r.artists,songs}).replace(/\{"id"/g,'\n{"id"'));
  if(!process.argv.includes('--seed')){
   snaps=[...snaps.filter(s=>now-s.t<3*864e5),{t:now,v:Object.fromEntries(songs.map(s=>[s.id,s.views]))}];
+  fs.writeFileSync(P('topics.json'),JSON.stringify(topics));
   fs.writeFileSync(P('history.json'),JSON.stringify(snaps));
  }
  console.log(`완료: 노래 ${songs.length}곡, 신곡 ${news.length}곡, 새 무대 ${stages.length}개, 가수 ${r.artists.length}명`);
