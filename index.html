@@ -45,7 +45,7 @@ h2{font:400 1.45rem/1.2 "Black Han Sans",sans-serif;margin:0}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);margin:16px;border:2px solid var(--red);border-radius:14px;overflow:hidden}
 .seg button{min-height:54px;text-align:center;font-weight:700;color:var(--red);font-size:.95rem}.seg [aria-pressed=true]{background:var(--red);color:#fff}
 .find{padding:16px 16px 0}.find input{width:100%;font:inherit;min-height:56px;padding:0 16px;border:2px solid var(--red);border-radius:14px;background:#fff;color:var(--ink)}
-.empty{padding:36px 24px;text-align:center;color:var(--sub)}
+.more{padding:12px 16px}.more .btn{width:100%;text-align:center}.empty{padding:36px 24px;text-align:center;color:var(--sub)}
 .back{display:flex;align-items:center;gap:4px;min-height:52px;padding:0 16px;font-weight:700;color:var(--red)}
 .plain{display:block;margin:20px auto 0;color:var(--sub);text-decoration:underline;min-height:48px;padding:0 16px}
 nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:#fff;padding-bottom:env(safe-area-inset-bottom);flex:none}
@@ -81,7 +81,7 @@ dialog{border:0;padding:0;margin:0;max-width:none;max-height:none;width:100%;hei
 .opt::before{content:"";width:26px;height:26px;border-radius:50%;border:3px solid var(--sub);flex:none;margin-top:1px}
 .opt[aria-pressed=true]{border-color:var(--red);background:var(--tint)}.opt[aria-pressed=true]::before{border:9px solid var(--red)}
 .opt b,.opt span{display:block}.opt span{color:var(--sub);font-size:.9rem}
-.set p{margin:8px 0}.set a.btn,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:56px;padding:0 20px;background:var(--gold);color:var(--ink);border-radius:14px;font-weight:800;text-decoration:none}
+.set p{margin:8px 0}.btn{display:inline-flex;align-items:center;justify-content:center;min-height:56px;padding:0 20px;background:var(--gold);color:var(--ink);border-radius:14px;font-weight:800;text-decoration:none}
 .sz{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.sz button{min-height:64px;border:2px solid var(--line);border-radius:14px;text-align:center;font-weight:700}.sz [aria-pressed=true]{border-color:var(--red);background:var(--tint)}
 #toast{position:fixed;left:16px;right:16px;bottom:96px;margin:auto;max-width:460px;background:var(--ink);color:#fff;border-radius:14px;padding:14px 18px;text-align:center;z-index:9}
 header button{white-space:nowrap;flex:none}:root[data-size="3"] header h1{font-size:1.35rem}:root[data-size="3"] .song .pic{width:84px}
@@ -126,11 +126,12 @@ const liked=id=>S.like.some(s=>s.id===id);
 const row=(s,list,i,o={})=>`<div class="song ${cur===s.id?'on':''} ${o.no&&i<3?'top':''}"><button class="go" data-play="${esc(s.id)}" data-list="${list}">${o.no?`<span class="no">${i+1}</span>`:''}<img class="pic" src="${img(s.id)}" alt="" loading="lazy"><span><span class="t">${esc(s.title)}</span><span class="a">${esc(s.artist)}${o.sub?' · '+esc(o.sub(s)):''}</span></span></button>${o.nolike?'':`<button class="like" data-like="${esc(s.id)}" aria-pressed="${liked(s.id)}" aria-label="${esc(s.title)} 좋아요">${I.heart}</button>`}</div>`;
 const block=(title,note,list,songs,o)=>{lists[list]=songs.map(s=>s.id);return`<div class="head"><div><h2>${esc(title)}</h2>${note?`<p class="note">${esc(note)}</p>`:''}</div>${songs.length?`<button class="all" data-all="${list}">${I.play}전체 듣기</button>`:''}</div>${songs.map((s,i)=>row(s,list,i,o)).join('')}`};
 const pick=ids=>ids.map(id=>byId.get(id)).filter(Boolean);
+const more=w=>`<div class="more"><a class="btn" target="_blank" rel="noopener" href="${S.mode==='account'&&S.app==='music'?'https://music.youtube.com/search?q=':'https://www.youtube.com/results?search_query='}${encodeURIComponent(w+' 노래')}">유튜브에서 ‘${esc(w)}’ 더 찾기</a></div>`;
 function found(){
  const w=word.replace(/\s/g,'').toLowerCase();
  if(!w)return D.artists.map((a,i)=>`<div class="song ${i<3?'top':''}"><button class="go" data-singer="${esc(a.name)}"><span class="no">${i+1}</span><img class="pic" src="${img(a.top)}" alt="" loading="lazy"><span><span class="t">${esc(a.name)}</span><span class="a">노래 ${+a.n}곡</span></span></button></div>`).join('');
- const r=D.songs.filter(s=>(s.artist+s.title).replace(/\s/g,'').toLowerCase().includes(w)).slice(0,60);lists.find=r.map(s=>s.id);
- return r.length?r.map((s,i)=>row(s,'find',i)).join(''):'<p class="empty">찾는 노래가 없어요.<br>가수 이름이나 제목을 짧게 넣어보세요.</p>';
+ const r=D.songs.filter(s=>(s.artist+s.title).replace(/\s/g,'').toLowerCase().includes(w)).slice(0,200);lists.find=r.map(s=>s.id);
+ return more(word.trim())+(r.length?r.map((s,i)=>row(s,'find',i)).join(''):'<p class="empty">앱에는 아직 없는 노래예요.<br>위의 노란 버튼을 눌러 보세요.</p>');
 }
 function draw(keep){
  const m=$('main'),y=m.scrollTop;let h='';lists={};
@@ -146,8 +147,8 @@ function draw(keep){
   h+=block('새로 나온 노래','','news',pick(D.news),{sub:s=>ago(s.date)});
   h+=block('새 방송 무대','','stages',pick(D.stages),{sub:s=>s.src+' · '+ago(s.date)});
  }else if(tab==='singer'){
-  if(singer)h=`<button class="back" data-back>${I.back}가수 순위로</button>`+block(singer,'','singer',D.songs.filter(s=>s.artist===singer),{sub:s=>s.src});
-  else h=`<div class="find"><input id="find" type="search" aria-label="가수나 노래 찾기" placeholder="가수나 노래 찾기" value="${esc(word)}" autocomplete="off"></div><div class="head"><div><h2>오늘의 인기 가수</h2><p class="note">유튜브 ${esc(D.basis)}</p></div></div><div id="found">${found()}</div>`;
+  if(singer)h=`<button class="back" data-back>${I.back}가수 순위로</button>`+more(singer)+block(singer,'','singer',D.songs.filter(s=>s.artist===singer),{sub:s=>s.src});
+  else h=`<div class="find"><input id="find" type="search" aria-label="가수나 노래 찾기" placeholder="가수나 노래 찾기" value="${esc(word)}" autocomplete="off"></div><div class="head" id="sh" ${word.trim()?'hidden':''}><div><h2>오늘의 인기 가수</h2><p class="note">유튜브 ${esc(D.basis)}</p></div></div><div id="found">${found()}</div>`;
  }else{
   h=`<div class="seg">${[['recent','최근 들은'],['many','많이 들은'],['like','좋아요']].map(([k,n])=>`<button data-seg="${k}" aria-pressed="${seg===k}">${n}</button>`).join('')}</div>`;
   const l=seg==='like'?S.like:seg==='many'?[...S.hist].sort((a,b)=>b.n-a.n):S.hist;
@@ -271,7 +272,7 @@ $('openset').onclick=()=>{drawSet();$('set').showModal();$('set').scrollTop=0};
 $('set').addEventListener('close',()=>draw(true));
 $('exp').onclick=()=>document.body.classList.contains('big')?history.back():big(true);
 $('bp').onclick=toggle;$('bn').onclick=()=>step(1);$('bx').onclick=()=>document.body.classList.contains('big')?history.back():stop();
-document.addEventListener('input',e=>{if(e.target.id==='find'){word=e.target.value;$('found').innerHTML=found()}if(e.target.id==='sk'){drag=true;$('ct').textContent=mmss(e.target.value/1000*(P?.getDuration?.()||0))}});
+document.addEventListener('input',e=>{if(e.target.id==='find'){word=e.target.value;$('found').innerHTML=found();$('sh').hidden=!!word.trim()}if(e.target.id==='sk'){drag=true;$('ct').textContent=mmss(e.target.value/1000*(P?.getDuration?.()||0))}});
 document.addEventListener('change',e=>{if(e.target.id==='sk'){drag=false;if(ready)P.seekTo(e.target.value/1000*P.getDuration(),true)}});
 // ---- 노래 목록 받기 ----
 let lastGet=0;

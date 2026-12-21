@@ -24,9 +24,10 @@ const SOURCES=[
 ];
 const SINGERS='임영웅 김용빈 이찬원 박지현 영탁 송가인 장윤정 박서진 정동원 전유진 장민호 진성 성리 강혜연 장한별 박상철 김소연 나훈아 양지은 홍진영 홍지윤 박군 강진 손태진 은가은 신승태 김태연 남진 하루 진해성 안성훈 김다현 김희재 신성 강문경 손빈아 주현미 설운도 신유 오유진 최수호 빈예서 박성온 이수연 김수찬 김한율 솔지 김연자 태진아 송대관 현숙 정서주 배아현 마이진 박혜신 에녹 천록담 추혁진 나상도 김중연 황영웅'.split(' ');
 const BAD=/teaser|티저|예고|behind|비하인드|메이킹|making|토크|풀버전|모음|메들리|1시간|리액션|reaction|직캠|fancam|cover|커버|shorts|인터뷰|하이라이트|선공개|수상 ?소감|\bAI\b/i;
-const MAX_KEEP=900;
+const MAX_KEEP=3000;
 
 const clean=s=>s.replace(/\p{Extended_Pictographic}|\uFE0F/gu,'').replace(/\s+/g,' ').trim();
+const unesc=s=>s.replace(/&#39;/g,"'").replace(/&quot;/g,'"').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 const kor=s=>{const m=s.match(/\(([^()]*[가-힣][^()]*)\)/);return clean(m&&!/[가-힣]/.test(s.slice(0,m.index))?m[1]:s.replace(/[(（][^)）]*[)）]/g,''))};
 export function parse(raw,source){
  if(BAD.test(raw))return null;
@@ -78,11 +79,11 @@ async function main(){
  let snaps=read('history.json',[]);
  if(!process.argv.includes('--seed')){
   if(!KEY)throw Error('YOUTUBE_API_KEY가 없습니다.');
-  let okSrc=0;
+  let okSrc=0;const chan=new Map;
   for(const s of SOURCES)try{
    const c=(await api('channels',{part:'contentDetails',...(s.id?{id:s.id}:{forHandle:s.handle})})).items?.[0];
    if(!c)throw Error('채널을 찾지 못함');
-   let tok='',n=0;
+   chan.set(c.id,s);let tok='',n=0;
    for(let p=0;p<s.pages;p++){
     const r=await api('playlistItems',{part:'snippet,contentDetails',playlistId:c.contentDetails.relatedPlaylists.uploads,maxResults:50,...(tok&&{pageToken:tok})});
     for(const i of r.items||[]){const x=parse(i.snippet.title,s),id=i.contentDetails.videoId;
@@ -91,6 +92,17 @@ async function main(){
    }
    okSrc++;console.log(`${s.src} ${s.artist||''}: 새 영상 ${n}개`);
   }catch(e){console.log(`${s.src} 건너뜀: ${e.message}`)}
+  // 가수별로 노래 더 찾기: 하루 무료 한도 안에서 가수를 네 묶음으로 나눠 6시간마다 한 묶음씩.
+  // AI로 만든 가짜 영상을 막기 위해 위의 공식 채널과 유튜브 공식 음원(가수 - Topic)만 받습니다.
+  let extra=0;
+  for(const name of SINGERS.filter((_,i)=>i%4===Math.floor(now/216e5)%4))try{
+   const r=await api('search',{part:'snippet',type:'video',videoCategoryId:'10',regionCode:'KR',maxResults:50,q:name+' topic'});
+   for(const i of r.items||[]){const id=i.id.videoId,t=unesc(i.snippet.title),c=i.snippet.channelTitle.replace(/ - (Topic|주제)$/,'');if(!id||map.has(id))continue;
+    const official=c!==i.snippet.channelTitle&&c.replace(/\(.*/,'').trim()===name;
+    const src=chan.get(i.snippet.channelId),x=official?(/\b(inst|mr)\b|반주/i.test(t)?null:{artist:name,title:clean(t),kind:'song'}):src&&parse(t,src);
+    if(x){map.set(id,{id,...x,src:official?'공식 음원':src.src,views:0,date:i.snippet.publishedAt.slice(0,10),dur:0});extra++}}
+  }catch(e){console.log(`${name} 검색 건너뜀: ${e.message}`);if(/403|429/.test(e.message))break}
+  console.log(`가수별 검색: 새 노래 ${extra}곡`);
   if(!okSrc)throw Error('모든 채널에서 자료를 받지 못했습니다. API 키를 확인하세요.');
   const ids=[...map.keys()], fresh=new Map;
   for(let i=0;i<ids.length;i+=50){
@@ -109,7 +121,7 @@ async function main(){
  songs=songs.sort((a,b)=>b.score-a.score).filter((s,i)=>i<MAX_KEEP||now-Date.parse(s.date)<60*864e5);
  const age=s=>(now-Date.parse(s.date))/864e5, latest=(a,b)=>b.date.localeCompare(a.date)||b.score-a.score;
  const uniq=l=>{const k=new Set;return l.filter(s=>{const x=(s.artist+s.title).replace(/\s/g,'');return!k.has(x)&&k.add(x)})};
- const news=uniq(songs.filter(s=>s.kind!=='stage'&&age(s)<120).sort(latest)).slice(0,30).map(s=>s.id);
+ const news=uniq(songs.filter(s=>['mv','new'].includes(s.kind)&&age(s)<120).sort(latest)).slice(0,30).map(s=>s.id);
  const stages=uniq(songs.filter(s=>s.kind==='stage'&&age(s)<21).sort(latest)).slice(0,40).map(s=>s.id);
  fs.writeFileSync(P('data.json'),JSON.stringify({updated:new Date(now).toISOString(),basis:r.basis,hot:r.hot,news,stages,artists:r.artists,songs}).replace(/\{"id"/g,'\n{"id"'));
  if(!process.argv.includes('--seed')){
